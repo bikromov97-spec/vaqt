@@ -1,37 +1,86 @@
 import os
-from datetime import datetime
-from zoneinfo import ZoneInfo
+import time
 import requests
 from google import genai
 from google.genai import types
 
-bugun = datetime.now(ZoneInfo("Asia/Tashkent")).date().isoformat()
-
-mavzu = None
-with open("mavzular.txt", encoding="utf-8") as f:
-    for qator in f:
-        sana, _, matn = qator.partition("|")
-        if sana.strip() == bugun:
-            mavzu = matn.strip()
-
-if not mavzu:
-    raise SystemExit(f"{bugun} uchun mavzu yozilmagan")
-
+TOKEN = os.environ["BOT_TOKEN"]
+KANAL = os.environ["KANAL"]
+ADMIN = int(os.environ["ADMIN_ID"])
 client = genai.Client()
-javob = client.models.generate_content(
-    model="gemini-3.8-flash",
-    config=types.GenerateContentConfig(
-        system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
-        "qiziqarli yoz. 1500 belgidan oshirma. Markdown ishlatma. "
-        "Fakt va raqam to'qima. Faqat post matnini qaytar."
-    ),
-    contents=f"Mavzu: {mavzu}",
-)
 
-r = requests.post(
-    f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage",
-    json={"chat_id": os.environ["KANAL"], "text": javob.text},
-    timeout=30,
-)
-if not r.ok:
-    raise SystemExit(f"Telegram xatosi: {r.text}")
+
+def tg(method, **data):
+    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/{method}", json=data, timeout=60)
+    if not r.ok:
+        raise SystemExit(f"Telegram xatosi: {r.text}")
+    return r.json()["result"]
+
+
+def yubor(chat, matn, rasm, **extra):
+    if rasm:
+        return tg("sendPhoto", chat_id=chat, photo=rasm, caption=matn[:1024], **extra)
+    return tg("sendMessage", chat_id=chat, text=matn[:4096], **extra)
+
+
+def yoz(mavzu):
+    javob = client.models.generate_content(
+        model="gemini-3.8-flash",
+        config=types.GenerateContentConfig(
+            system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
+            "qiziqarli yoz. 900 belgidan oshirma. Markdown ishlatma. "
+            "Fakt va raqam to'qima. Faqat post matnini qaytar."
+        ),
+        contents=f"Mavzu: {mavzu}",
+    )
+    return javob.text
+
+
+# Eski xabarlarni o'tkazib yuboramiz
+eski = tg("getUpdates", offset=-1)
+offset = eski[-1]["update_id"] + 1 if eski else 0
+tugash = time.time() + 60 * 60  # 1 soat kutadi
+
+
+def kut():
+    global offset
+    while time.time() < tugash:
+        for u in tg("getUpdates", offset=offset, timeout=30):
+            offset = u["update_id"] + 1
+            x = u.get("message") or u.get("callback_query")
+            if x and x["from"]["id"] == ADMIN:
+                return u
+    tg("sendMessage", chat_id=ADMIN, text="Vaqt tugadi, post chiqmadi.")
+    raise SystemExit
+
+
+tg("sendMessage", chat_id=ADMIN, text="Bugungi mavzuni yozing. Rasm bilan ham yuborsangiz bo'ladi.")
+while True:
+    m = kut().get("message", {})
+    mavzu = m.get("text") or m.get("caption")
+    if mavzu and not mavzu.startswith("/"):
+        break
+rasm = m["photo"][-1]["file_id"] if "photo" in m else None
+
+tugmalar = {"inline_keyboard": [[
+    {"text": "✅ Chiqarish", "callback_data": "ha"},
+    {"text": "🔄 Qayta", "callback_data": "qayta"},
+    {"text": "❌ Bekor", "callback_data": "yoq"},
+]]}
+
+while True:
+    post = yoz(mavzu)
+    xabar = yubor(ADMIN, post, rasm, reply_markup=tugmalar)
+    while True:
+        q = kut().get("callback_query")
+        if q and q["message"]["message_id"] == xabar["message_id"]:
+            break
+    tg("answerCallbackQuery", callback_query_id=q["id"])
+    if q["data"] != "qayta":
+        break
+
+if q["data"] == "ha":
+    yubor(KANAL, post, rasm)
+    tg("sendMessage", chat_id=ADMIN, text="Kanalga chiqdi ✅")
+else:
+    tg("sendMessage", chat_id=ADMIN, text="Bekor qilindi.")
