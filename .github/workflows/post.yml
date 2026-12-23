@@ -1,0 +1,19 @@
+name: Kunlik post
+on:
+  schedule:
+    - cron: "0 4 * * *"   # Toshkent vaqti bilan 09:00
+  workflow_dispatch:
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install google-genai requests
+      - run: python post.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          KANAL: ${{ secrets.KANAL }}
