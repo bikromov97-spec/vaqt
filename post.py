@@ -11,11 +11,17 @@ client = genai.Client()
 
 
 def tg(method, **data):
-    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/{method}", json=data, timeout=60)
+    for urinish in range(5):
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{TOKEN}/{method}", json=data, timeout=60)
+            break
+        except (requests.ConnectionError, requests.Timeout):
+            if urinish == 4:
+                raise
+            time.sleep(5)
     if not r.ok:
         raise SystemExit(f"Telegram xatosi: {r.text}")
     return r.json()["result"]
-
 
 def yubor(chat, matn, rasm, **extra):
     if rasm:
