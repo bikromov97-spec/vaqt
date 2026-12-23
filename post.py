@@ -30,16 +30,24 @@ def yubor(chat, matn, rasm, **extra):
 
 
 def yoz(mavzu):
-    javob = client.models.generate_content(
-        model="gemini-3.8-flash",
-        config=types.GenerateContentConfig(
-            system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
-            "qiziqarli yoz. 900 belgidan oshirma. Markdown ishlatma. "
-            "Fakt va raqam to'qima. Faqat post matnini qaytar."
-        ),
-        contents=f"Mavzu: {mavzu}",
-    )
-    return javob.text
+    from google.genai import errors
+    for urinish in range(5):
+        try:
+            javob = client.models.generate_content(
+                model="gemini-3.8-flash",
+                config=types.GenerateContentConfig(
+                    system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
+                    "qiziqarli yoz. 900 belgidan oshirma. Markdown ishlatma. "
+                    "Fakt va raqam to'qima. Faqat post matnini qaytar."
+                ),
+                contents=f"Mavzu: {mavzu}",
+            )
+            return javob.text
+        except errors.ServerError:
+            if urinish == 4:
+                tg("sendMessage", chat_id=ADMIN, text="Google serveri band. Keyinroq qayta ishga tushiring.")
+                raise
+            time.sleep(30 * (urinish + 1))
 
 
 # Eski xabarlarni o'tkazib yuboramiz
