@@ -17,7 +17,8 @@ with open("mavzular.txt", encoding="utf-8") as f:
 if not mavzu:
     raise SystemExit(f"{bugun} uchun mavzu yozilmagan")
 
-javob = genai.Client().models.generate_content(
+client = genai.Client()
+javob = client.models.generate_content(
     model="gemini-3.8-flash",
     config=types.GenerateContentConfig(
         system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
