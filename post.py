@@ -2,7 +2,7 @@ import os
 import time
 import requests
 from google import genai
-from google.genai import types
+from google.genai import types, errors
 
 TOKEN = os.environ["BOT_TOKEN"]
 KANAL = os.environ["KANAL"]
@@ -23,37 +23,81 @@ def tg(method, **data):
         raise SystemExit(f"Telegram xatosi: {r.text}")
     return r.json()["result"]
 
+
 def yubor(chat, matn, rasm, **extra):
     if rasm:
         return tg("sendPhoto", chat_id=chat, photo=rasm, caption=matn[:1024], **extra)
     return tg("sendMessage", chat_id=chat, text=matn[:4096], **extra)
 
 
+# ---------- AGENT ASBOBLARI ----------
+def oldingi_postlar() -> str:
+    """Kanalda avval chiqqan postlarni qaytaradi."""
+    tg("sendMessage", chat_id=ADMIN, text="📚 Oldingi postlarni ko'ryapman")
+    try:
+        with open("postlar.txt", encoding="utf-8") as f:
+            return f.read()[-5000:] or "Hali post yo'q"
+    except FileNotFoundError:
+        return "Hali post yo'q"
+
+
+def vikipediya_qidir(sorov: str, til: str) -> str:
+    """Vikipediyadan ma'lumot qidiradi. til: 'uz', 'ru' yoki 'en'."""
+    tg("sendMessage", chat_id=ADMIN, text=f"🔎 Qidiryapman ({til}): {sorov}")
+    if til not in ("uz", "ru", "en"):
+        til = "uz"
+    try:
+        r = requests.get(
+            f"https://{til}.wikipedia.org/w/api.php",
+            params={"action": "query", "format": "json", "generator": "search",
+                    "gsrsearch": sorov, "gsrlimit": 3, "prop": "extracts",
+                    "exintro": 1, "explaintext": 1},
+            headers={"User-Agent": "kanal-bot/1.0"},
+            timeout=30,
+        )
+        sahifalar = r.json().get("query", {}).get("pages", {}).values()
+        natija = "\n\n".join(f"{s['title']}: {s.get('extract', '')[:1500]}" for s in sahifalar)
+        return natija or "Hech narsa topilmadi"
+    except Exception as e:
+        return f"Qidiruvda xato: {e}"
+
+
+KORSATMA = """Sen Telegram kanalining AI agentisan. Maqsad: foydali va to'g'ri post tayyorlash.
+Avval oldingi postlarni ko'r va takrorlama. Fakt kerak bo'lsa Vikipediyadan qidir,
+natija yetarli bo'lmasa boshqa so'rov yoki boshqa tilda qidir.
+Mavzu berilmasa yoki 'o'zing tanla' deyilsa, mavzuni o'zing tanla.
+Yakunlashdan oldin matnni tekshir: xato, takror va to'qilgan fakt bo'lmasin.
+Javob: faqat o'zbek tilidagi post matni, 900 belgigacha, Markdownsiz."""
+
+
 def yoz(mavzu):
-    from google.genai import errors
-    for urinish in range(5):
+    xato = "bo'sh javob"
+    for model in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]:
         try:
             javob = client.models.generate_content(
-                model="gemini-3.8-flash",
+                model=model,
                 config=types.GenerateContentConfig(
-                    system_instruction="Sen Telegram kanal muallifisan. O'zbek tilida, sodda va "
-                    "qiziqarli yoz. 900 belgidan oshirma. Markdown ishlatma. "
-                    "Fakt va raqam to'qima. Faqat post matnini qaytar."
+                    system_instruction=KORSATMA,
+                    tools=[oldingi_postlar, vikipediya_qidir],
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                        maximum_remote_calls=8
+                    ),
                 ),
-                contents=f"Mavzu: {mavzu}",
+                contents=f"Topshiriq: {mavzu}",
             )
-            return javob.text
-        except errors.ServerError:
-            if urinish == 4:
-                tg("sendMessage", chat_id=ADMIN, text="Google serveri band. Keyinroq qayta ishga tushiring.")
-                raise
-            time.sleep(30 * (urinish + 1))
+            if javob.text:
+                return javob.text
+        except errors.APIError as e:
+            xato = f"{e.code} {e.message}"
+            time.sleep(20)
+    tg("sendMessage", chat_id=ADMIN, text=f"Xato: {xato}"[:4000])
+    raise SystemExit(1)
 
 
-# Eski xabarlarni o'tkazib yuboramiz
+# ---------- TELEGRAM ----------
 eski = tg("getUpdates", offset=-1)
 offset = eski[-1]["update_id"] + 1 if eski else 0
-tugash = time.time() + 60 * 60  # 1 soat kutadi
+tugash = time.time() + 60 * 60
 
 
 def kut():
@@ -68,7 +112,7 @@ def kut():
     raise SystemExit
 
 
-tg("sendMessage", chat_id=ADMIN, text="Bugungi mavzuni yozing. Rasm bilan ham yuborsangiz bo'ladi.")
+tg("sendMessage", chat_id=ADMIN, text="Mavzuni yozing yoki 'o'zing tanla' deng.")
 while True:
     m = kut().get("message", {})
     mavzu = m.get("text") or m.get("caption")
@@ -95,6 +139,8 @@ while True:
 
 if q["data"] == "ha":
     yubor(KANAL, post, rasm)
+    with open("postlar.txt", "a", encoding="utf-8") as f:
+        f.write(post + "\n---\n")
     tg("sendMessage", chat_id=ADMIN, text="Kanalga chiqdi ✅")
 else:
     tg("sendMessage", chat_id=ADMIN, text="Bekor qilindi.")
