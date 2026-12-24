@@ -1,12 +1,14 @@
 name: Kunlik post
 on:
   schedule:
-    - cron: "0 1 * * *"   # Toshkent vaqti bilan 06:00
+    - cron: "0 1 * * *"   # Toshkent 06:00
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,3 +21,10 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           KANAL: ${{ secrets.KANAL }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
+      - name: Post tarixini saqlash
+        run: |
+          touch postlar.txt
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add postlar.txt
+          git diff --cached --quiet || (git commit -m "post tarixi" && git pull --rebase && git push)
